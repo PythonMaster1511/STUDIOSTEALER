@@ -1,0 +1,1922 @@
+--[=[
+	Script Name: StudioStealer
+	Author: ithinkurcool7
+	Theme: Black & Blue Gradient (No UIStrokes, No Gradients on TextButtons)
+]=]
+
+local UI_NAME = "StudioStealer"
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local mouse = player:GetMouse()
+
+for _, suffix in ipairs({ "", "_PropViewer", "_AudioLogger" }) do
+	local existing = playerGui:FindFirstChild(UI_NAME .. suffix)
+	if existing then
+		existing:Destroy()
+	end
+end
+
+local COLORS = {
+	BgTop = Color3.fromRGB(10, 14, 24),
+	BgBottom = Color3.fromRGB(5, 16, 38),
+	Sidebar = Color3.fromRGB(8, 12, 20),
+	Card = Color3.fromRGB(16, 24, 38),
+	CardAlt = Color3.fromRGB(24, 36, 58),
+	HeaderBlue1 = Color3.fromRGB(22, 92, 208),
+	HeaderBlue2 = Color3.fromRGB(8, 30, 70),
+	BtnBlue = Color3.fromRGB(16, 62, 140),
+	BtnHover = Color3.fromRGB(24, 84, 184),
+	ActiveTab = Color3.fromRGB(20, 82, 184),
+	Text = Color3.fromRGB(245, 248, 255),
+	Muted = Color3.fromRGB(175, 192, 224),
+	Close = Color3.fromRGB(205, 48, 68),
+	Success = Color3.fromRGB(32, 138, 86),
+}
+
+local TWEEN_FAST = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+local function tween(inst, props)
+	local anim = TweenService:Create(inst, TWEEN_FAST, props)
+	anim:Play()
+	return anim
+end
+
+local function grad(inst, c1, c2, rot)
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(c1, c2)
+	g.Rotation = rot or 90
+	g.Parent = inst
+	return g
+end
+
+local function makeDraggable(handle, target)
+	local dragging = false
+	local dragStart, startPos
+
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = target.Position
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			target.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+end
+
+local function applyTextStyle(inst, text, size, font, color)
+	inst.Text = text or ""
+	inst.TextSize = size or 13
+	inst.Font = font or Enum.Font.GothamBold
+	inst.TextColor3 = color or COLORS.Text
+	inst.TextStrokeTransparency = 1
+	inst.TextScaled = false
+	inst.BorderSizePixel = 0
+end
+
+local function makeActionButton(parent, label, yPos)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 36)
+	b.Position = UDim2.fromOffset(0, yPos)
+	b.BackgroundColor3 = COLORS.BtnBlue
+	b.AutoButtonColor = false
+	b.Parent = parent
+	applyTextStyle(b, label, 13, Enum.Font.GothamBold, COLORS.Text)
+
+	b.MouseEnter:Connect(function()
+		tween(b, { BackgroundColor3 = COLORS.BtnHover })
+	end)
+	b.MouseLeave:Connect(function()
+		tween(b, { BackgroundColor3 = COLORS.BtnBlue })
+	end)
+	return b
+end
+
+local notifyFn = nil
+
+local function sendNotification(msg)
+	if notifyFn then
+		pcall(notifyFn, msg)
+	end
+end
+
+local function copyText(str, customNotice)
+	local fn = (typeof(setclipboard) == "function" and setclipboard)
+		or (typeof(toclipboard) == "function" and toclipboard)
+		or (typeof(set_clipboard) == "function" and set_clipboard)
+	if fn then
+		local ok = pcall(fn, str)
+		if ok then
+			sendNotification(customNotice or "Copied to your clipboard!")
+			return true
+		end
+	end
+	sendNotification("Clipboard function unavailable in this environment.")
+	return false
+end
+
+--// PROPERTY & SERIALIZATION SYSTEM
+local PROPS_LIST = {
+	"Visible", "Active", "Enabled", "ZIndex", "LayoutOrder",
+	"Position", "Size", "AnchorPoint", "Rotation", "ClipsDescendants", "AutomaticSize",
+	"BackgroundColor3", "BackgroundTransparency", "BorderColor3", "BorderSizePixel",
+	"ResetOnSpawn", "IgnoreGuiInset", "DisplayOrder",
+	"Text", "TextColor3", "TextTransparency", "TextStrokeColor3", "TextStrokeTransparency",
+	"TextSize", "TextScaled", "TextWrapped", "Font", "TextXAlignment", "TextYAlignment",
+	"PlaceholderText", "PlaceholderColor3", "ClearTextOnFocus", "MultiLine", "RichText",
+	"LineHeight", "MaxVisibleGraphemes", "TextTruncate",
+	"Image", "ImageColor3", "ImageTransparency", "ImageRectOffset", "ImageRectSize",
+	"ScaleType", "SliceCenter", "SliceScale", "TileSize", "ResampleMode",
+	"CanvasSize", "CanvasPosition", "ScrollBarThickness", "ScrollBarImageColor3",
+	"ScrollBarImageTransparency", "AutomaticCanvasSize", "ScrollingDirection",
+	"ElasticBehavior", "HorizontalScrollBarInset", "VerticalScrollBarInset",
+	"GroupColor3", "GroupTransparency", "Ambient", "LightColor", "LightDirection",
+	"Color", "Transparency", "Thickness", "ApplyStrokeMode", "LineJoinMode",
+	"CornerRadius", "Offset", "PaddingTop", "PaddingBottom", "PaddingLeft", "PaddingRight",
+	"Padding", "FillDirection", "HorizontalAlignment", "VerticalAlignment",
+	"SortOrder", "StartCorner", "FillEmptyCells", "CellPadding", "CellSize",
+	"AspectRatio", "AspectType", "DominantAxis", "MinTextSize", "MaxTextSize",
+	"MaxSize", "MinSize", "GrowRatio", "ShrinkRatio",
+}
+
+local READ_ONLY_PROPS = {
+	Parent = true,
+	ClassName = true,
+	Name = true,
+	AbsolutePosition = true,
+	AbsoluteSize = true,
+}
+
+local function formatDisplayValue(val)
+	local t = typeof(val)
+	if t == "Color3" then
+		return string.format(
+			"Color3.fromRGB(%d, %d, %d)",
+			math.floor(val.R * 255 + 0.5),
+			math.floor(val.G * 255 + 0.5),
+			math.floor(val.B * 255 + 0.5)
+		)
+	elseif t == "UDim2" then
+		return string.format("UDim2.new(%g, %d, %g, %d)", val.X.Scale, val.X.Offset, val.Y.Scale, val.Y.Offset)
+	elseif t == "UDim" then
+		return string.format("UDim.new(%g, %d)", val.Scale, val.Offset)
+	elseif t == "Vector2" then
+		return string.format("Vector2.new(%g, %g)", val.X, val.Y)
+	elseif t == "Vector3" then
+		return string.format("Vector3.new(%g, %g, %g)", val.X, val.Y, val.Z)
+	elseif t == "Rect" then
+		return string.format("Rect.new(%g, %g, %g, %g)", val.Min.X, val.Min.Y, val.Max.X, val.Max.Y)
+	elseif t == "ColorSequence" then
+		local parts = {}
+		for _, kp in ipairs(val.Keypoints) do
+			table.insert(parts, string.format(
+				"ColorSequenceKeypoint.new(%g, Color3.fromRGB(%d, %d, %d))",
+				kp.Time,
+				math.floor(kp.Value.R * 255 + 0.5),
+				math.floor(kp.Value.G * 255 + 0.5),
+				math.floor(kp.Value.B * 255 + 0.5)
+			))
+		end
+		return "ColorSequence.new({" .. table.concat(parts, ", ") .. "})"
+	elseif t == "NumberSequence" then
+		local parts = {}
+		for _, kp in ipairs(val.Keypoints) do
+			table.insert(parts, string.format("NumberSequenceKeypoint.new(%g, %g, %g)", kp.Time, kp.Value, kp.Envelope))
+		end
+		return "NumberSequence.new({" .. table.concat(parts, ", ") .. "})"
+	elseif t == "EnumItem" then
+		return tostring(val)
+	elseif t == "string" then
+		return string.format("%q", val)
+	end
+	return tostring(val)
+end
+
+local function parseInputForProperty(inst, propName, rawText)
+	local ok, current = pcall(function()
+		return inst[propName]
+	end)
+	if not ok or current == nil then
+		return false, nil
+	end
+
+	local t = typeof(current)
+	local trimmed = string.match(rawText, "^%s*(.-)%s*$") or ""
+
+	if t == "string" then
+		local unquoted = string.match(trimmed, '^"(.*)"$')
+		return true, unquoted ~= nil and unquoted or trimmed
+	elseif t == "boolean" then
+		local low = string.lower(trimmed)
+		if low == "true" then return true, true end
+		if low == "false" then return true, false end
+		return false, nil
+	elseif t == "number" then
+		local n = tonumber(trimmed)
+		if n then return true, n end
+		return false, nil
+	elseif t == "Color3" then
+		local r, g, b = string.match(trimmed, "(%d+)%s*,%s*(%d+)%s*,%s*(%d+)")
+		if r and g and b then
+			return true, Color3.fromRGB(tonumber(r), tonumber(g), tonumber(b))
+		end
+	elseif t == "UDim2" then
+		local xs, xo, ys, yo = string.match(trimmed, "([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+		if xs and xo and ys and yo then
+			return true, UDim2.new(tonumber(xs), tonumber(xo), tonumber(ys), tonumber(yo))
+		end
+	elseif t == "UDim" then
+		local s, o = string.match(trimmed, "([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+		if s and o then
+			return true, UDim.new(tonumber(s), tonumber(o))
+		end
+	elseif t == "Vector2" then
+		local x, y = string.match(trimmed, "([%-%d%.]+)%s*,%s*([%-%d%.]+)")
+		if x and y then
+			return true, Vector2.new(tonumber(x), tonumber(y))
+		end
+	elseif t == "EnumItem" then
+		local enumName = tostring(current.EnumType)
+		local enumGroup = Enum[enumName]
+		if enumGroup then
+			local itemName = string.match(trimmed, "([^%.]+)$") or trimmed
+			local found = enumGroup:FindFirstChild(itemName) or enumGroup[itemName]
+			if found then
+				return true, found
+			end
+		end
+	end
+
+	local fn = loadstring("return " .. trimmed)
+	if fn then
+		local execOk, result = pcall(fn)
+		if execOk and typeof(result) == t then
+			return true, result
+		end
+	end
+
+	return false, nil
+end
+
+local function inspectPropertiesFor(inst)
+	local items = {}
+	local nameOk, instName = pcall(function()
+		return inst.Name
+	end)
+	if nameOk and instName ~= nil then
+		table.insert(items, {
+			name = "Name",
+			raw = instName,
+			formatted = formatDisplayValue(instName),
+			writable = true,
+		})
+	end
+
+	for _, propName in ipairs(PROPS_LIST) do
+		local ok, val = pcall(function()
+			return inst[propName]
+		end)
+		if ok and val ~= nil then
+			local writable = not READ_ONLY_PROPS[propName]
+			table.insert(items, {
+				name = propName,
+				raw = val,
+				formatted = formatDisplayValue(val),
+				writable = writable,
+			})
+		end
+	end
+	return items
+end
+
+--// FULL GUI RECONSTRUCTOR
+local function reconstructGuiCode(rootInst, scopeLabel, wrapInScreenGui)
+	local lines = {
+		"-- Reconstructed UI script (" .. (scopeLabel or "Whole ScreenGui") .. ") generated by " .. UI_NAME,
+		"local Players = game:GetService(\"Players\")",
+		"local localPlayer = Players.LocalPlayer",
+		"local targetParent = localPlayer and localPlayer:WaitForChild(\"PlayerGui\") or script.Parent",
+		"",
+	}
+
+	local containerVar = "targetParent"
+	if wrapInScreenGui then
+		table.insert(lines, "local screenGui = Instance.new(\"ScreenGui\")")
+		table.insert(lines, string.format("screenGui.Name = %q", tostring(rootInst.Name) .. "_ScreenGui"))
+		table.insert(lines, "screenGui.ResetOnSpawn = false")
+		table.insert(lines, "screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling")
+		table.insert(lines, "screenGui.Parent = targetParent")
+		table.insert(lines, "")
+		containerVar = "screenGui"
+	end
+
+	local counter = 0
+	local function serializeNode(inst, parentExpr)
+		local className = inst.ClassName
+		if className == "ScreenGui" then
+			for _, child in ipairs(inst:GetChildren()) do
+				serializeNode(child, parentExpr)
+			end
+			return
+		end
+
+		counter += 1
+		local varName = "ui_" .. tostring(counter)
+		table.insert(lines, string.format("local %s = Instance.new(%q)", varName, className))
+		table.insert(lines, string.format("%s.Name = %q", varName, inst.Name))
+
+		local props = inspectPropertiesFor(inst)
+		for _, p in ipairs(props) do
+			if p.writable and not READ_ONLY_PROPS[p.name] then
+				local valToWrite = p.raw
+				if className == "TextLabel" or className == "TextButton" then
+					if p.name == "Visible" and valToWrite == false then
+						valToWrite = true
+					elseif p.name == "TextTransparency" and type(valToWrite) == "number" and valToWrite > 0.8 then
+						valToWrite = 0
+					end
+				end
+				local formatted = formatDisplayValue(valToWrite)
+				table.insert(lines, string.format("pcall(function() %s.%s = %s end)", varName, p.name, formatted))
+			end
+		end
+
+		table.insert(lines, string.format("%s.Parent = %s", varName, parentExpr))
+		table.insert(lines, "")
+
+		for _, child in ipairs(inst:GetChildren()) do
+			serializeNode(child, varName)
+		end
+	end
+
+	serializeNode(rootInst, containerVar)
+	return table.concat(lines, "\n"), #lines
+end
+
+--// STUDIOSTEALER - PROPERTY VIEWER
+local propSg = Instance.new("ScreenGui")
+propSg.Name = UI_NAME .. "_PropViewer"
+propSg.ResetOnSpawn = false
+propSg.IgnoreGuiInset = true
+propSg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+propSg.Parent = playerGui
+
+local propWin = Instance.new("Frame")
+propWin.Name = "PropWindow"
+propWin.Size = UDim2.fromOffset(660, 410)
+propWin.Position = UDim2.new(0.5, -260, 0.5, -160)
+propWin.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+propWin.BorderSizePixel = 0
+propWin.Visible = false
+propWin.Parent = propSg
+grad(propWin, COLORS.BgTop, COLORS.BgBottom, 135)
+
+local propTop = Instance.new("Frame")
+propTop.Size = UDim2.new(1, 0, 0, 38)
+propTop.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+propTop.BorderSizePixel = 0
+propTop.Parent = propWin
+grad(propTop, COLORS.HeaderBlue1, COLORS.HeaderBlue2, 0)
+makeDraggable(propTop, propWin)
+
+local propTitle = Instance.new("TextLabel")
+propTitle.Size = UDim2.new(1, -245, 1, 0)
+propTitle.Position = UDim2.fromOffset(12, 0)
+propTitle.BackgroundTransparency = 1
+propTitle.TextXAlignment = Enum.TextXAlignment.Left
+propTitle.TextTruncate = Enum.TextTruncate.AtEnd
+propTitle.Parent = propTop
+applyTextStyle(propTitle, UI_NAME .. " - Property viewer", 14, Enum.Font.GothamBold, COLORS.Text)
+
+local propSearch = Instance.new("TextBox")
+propSearch.Size = UDim2.fromOffset(180, 26)
+propSearch.Position = UDim2.new(1, -226, 0.5, -13)
+propSearch.BackgroundColor3 = COLORS.Sidebar
+propSearch.ClearTextOnFocus = false
+propSearch.Parent = propTop
+applyTextStyle(propSearch, "", 12, Enum.Font.Gotham, COLORS.Text)
+propSearch.PlaceholderText = "Search property..."
+propSearch.PlaceholderColor3 = COLORS.Muted
+
+local propClose = Instance.new("TextButton")
+propClose.Size = UDim2.fromOffset(26, 26)
+propClose.Position = UDim2.new(1, -34, 0.5, -13)
+propClose.BackgroundColor3 = COLORS.Close
+propClose.Parent = propTop
+applyTextStyle(propClose, "X", 12, Enum.Font.GothamBold, COLORS.Text)
+propClose.MouseButton1Click:Connect(function()
+	propWin.Visible = false
+end)
+
+local treeScroll = Instance.new("ScrollingFrame")
+treeScroll.Size = UDim2.new(0, 250, 1, -48)
+treeScroll.Position = UDim2.fromOffset(10, 44)
+treeScroll.BackgroundColor3 = COLORS.Sidebar
+treeScroll.BorderSizePixel = 0
+treeScroll.ScrollBarThickness = 5
+treeScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+treeScroll.Parent = propWin
+
+local treeLayout = Instance.new("UIListLayout")
+treeLayout.Padding = UDim.new(0, 3)
+treeLayout.SortOrder = Enum.SortOrder.LayoutOrder
+treeLayout.Parent = treeScroll
+
+local propsScroll = Instance.new("ScrollingFrame")
+propsScroll.Size = UDim2.new(1, -276, 1, -48)
+propsScroll.Position = UDim2.fromOffset(266, 44)
+propsScroll.BackgroundColor3 = COLORS.Card
+propsScroll.BorderSizePixel = 0
+propsScroll.ScrollBarThickness = 5
+propsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+propsScroll.Parent = propWin
+
+local propsLayout = Instance.new("UIListLayout")
+propsLayout.Padding = UDim.new(0, 4)
+propsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+propsLayout.Parent = propsScroll
+
+local selectedPropTarget = nil
+local openDropdowns = {}
+local collapsedParents = {}
+local currentViewerRoot = nil
+
+local function rebuildPropertyDropdowns()
+	for _, child in ipairs(propsScroll:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+
+	if not selectedPropTarget or not selectedPropTarget.Parent then
+		propsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+		return
+	end
+
+	local query = string.lower(propSearch.Text or "")
+	local entries = inspectPropertiesFor(selectedPropTarget)
+	local totalHeight = 0
+	local order = 0
+
+	for _, entry in ipairs(entries) do
+		local matches = (query == "")
+			or string.find(string.lower(entry.name), query, 1, true) ~= nil
+			or string.find(string.lower(entry.formatted), query, 1, true) ~= nil
+
+		if matches then
+			order += 1
+			local expanded = openDropdowns[entry.name] == true
+
+			local headerBtn = Instance.new("TextButton")
+			headerBtn.Size = UDim2.new(1, -12, 0, 26)
+			headerBtn.BackgroundColor3 = COLORS.CardAlt
+			headerBtn.TextXAlignment = Enum.TextXAlignment.Left
+			headerBtn.LayoutOrder = order
+			headerBtn.Parent = propsScroll
+			applyTextStyle(
+				headerBtn,
+				(expanded and "▼ " or "▶ ") .. entry.name .. (entry.writable and " [Writable]" or " [ReadOnly]"),
+				11,
+				Enum.Font.GothamBold,
+				COLORS.Text
+			)
+
+			order += 1
+			local detailFrame = Instance.new("Frame")
+			detailFrame.Size = UDim2.new(1, -12, 0, 30)
+			detailFrame.BackgroundColor3 = COLORS.Sidebar
+			detailFrame.BorderSizePixel = 0
+			detailFrame.Visible = expanded
+			detailFrame.LayoutOrder = order
+			detailFrame.Parent = propsScroll
+
+			local valBox = Instance.new("TextBox")
+			valBox.Size = UDim2.new(1, -68, 1, -6)
+			valBox.Position = UDim2.fromOffset(6, 3)
+			valBox.BackgroundColor3 = COLORS.Card
+			valBox.TextXAlignment = Enum.TextXAlignment.Left
+			valBox.ClearTextOnFocus = false
+			valBox.TextEditable = entry.writable
+			valBox.Parent = detailFrame
+			applyTextStyle(
+				valBox,
+				typeof(entry.raw) == "string" and entry.raw or entry.formatted,
+				11,
+				Enum.Font.Code,
+				COLORS.Text
+			)
+
+			local propCopyBtn = Instance.new("TextButton")
+			propCopyBtn.Size = UDim2.fromOffset(54, 24)
+			propCopyBtn.Position = UDim2.new(1, -58, 0.5, -12)
+			propCopyBtn.BackgroundColor3 = COLORS.BtnBlue
+			propCopyBtn.Parent = detailFrame
+			applyTextStyle(propCopyBtn, "Copy", 10, Enum.Font.GothamBold, COLORS.Text)
+
+			propCopyBtn.MouseButton1Click:Connect(function()
+				local ok = copyText(valBox.Text, "Copied property '" .. entry.name .. "' to clipboard!")
+				propCopyBtn.Text = ok and "Copied!" or "NoClip"
+				task.delay(0.9, function()
+					if propCopyBtn and propCopyBtn.Parent then
+						propCopyBtn.Text = "Copy"
+					end
+				end)
+			end)
+
+			if entry.writable then
+				valBox.FocusLost:Connect(function()
+					local parsedOk, newVal = parseInputForProperty(selectedPropTarget, entry.name, valBox.Text)
+					if parsedOk then
+						local applyOk = pcall(function()
+							selectedPropTarget[entry.name] = newVal
+						end)
+						if applyOk then
+							propCopyBtn.BackgroundColor3 = COLORS.Success
+							propCopyBtn.Text = "Saved!"
+							task.delay(0.8, function()
+								if propCopyBtn and propCopyBtn.Parent then
+									propCopyBtn.BackgroundColor3 = COLORS.BtnBlue
+									propCopyBtn.Text = "Copy"
+								end
+							end)
+							rebuildPropertyDropdowns()
+						end
+					else
+						valBox.Text = typeof(entry.raw) == "string" and entry.raw or entry.formatted
+					end
+				end)
+			end
+
+			totalHeight += 30
+			if expanded then
+				totalHeight += 34
+			end
+
+			headerBtn.MouseButton1Click:Connect(function()
+				openDropdowns[entry.name] = not openDropdowns[entry.name]
+				rebuildPropertyDropdowns()
+			end)
+		end
+	end
+
+	propsScroll.CanvasSize = UDim2.new(0, 0, 0, totalHeight + 12)
+end
+
+propSearch:GetPropertyChangedSignal("Text"):Connect(function()
+	rebuildPropertyDropdowns()
+end)
+
+local function renderHierarchyTree()
+	for _, child in ipairs(treeScroll:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+
+	if not currentViewerRoot then
+		return
+	end
+
+	local visibleNodes = {}
+	local function walkTree(inst, depth, hiddenByAncestor)
+		if hiddenByAncestor then
+			return
+		end
+		local hasChildren = #inst:GetChildren() > 0
+		local isCollapsed = collapsedParents[inst] == true
+		table.insert(visibleNodes, {
+			inst = inst,
+			depth = depth,
+			hasChildren = hasChildren,
+			isCollapsed = isCollapsed,
+		})
+		for _, child in ipairs(inst:GetChildren()) do
+			walkTree(child, depth + 1, isCollapsed)
+		end
+	end
+	walkTree(currentViewerRoot, 0, false)
+
+	local nodeSelectBtns = {}
+	local function focusNode(target)
+		selectedPropTarget = target
+		for kInst, btn in pairs(nodeSelectBtns) do
+			btn.BackgroundColor3 = (kInst == target) and COLORS.ActiveTab or COLORS.Card
+		end
+		rebuildPropertyDropdowns()
+	end
+
+	for i, node in ipairs(visibleNodes) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -10, 0, 24)
+		row.BackgroundTransparency = 1
+		row.BorderSizePixel = 0
+		row.LayoutOrder = i
+		row.Parent = treeScroll
+
+		local indentPx = node.depth * 12
+
+		local collapseBtn = Instance.new("TextButton")
+		collapseBtn.Size = UDim2.fromOffset(18, 24)
+		collapseBtn.Position = UDim2.fromOffset(indentPx, 0)
+		collapseBtn.BackgroundColor3 = node.hasChildren and COLORS.CardAlt or COLORS.Sidebar
+		collapseBtn.Parent = row
+		applyTextStyle(
+			collapseBtn,
+			node.hasChildren and (node.isCollapsed and "▶" or "▼") or "·",
+			10,
+			Enum.Font.GothamBold,
+			node.hasChildren and COLORS.Text or COLORS.Muted
+		)
+
+		if node.hasChildren then
+			collapseBtn.MouseButton1Click:Connect(function()
+				collapsedParents[node.inst] = not (collapsedParents[node.inst] == true)
+				renderHierarchyTree()
+			end)
+		end
+
+		local selectBtn = Instance.new("TextButton")
+		selectBtn.Size = UDim2.new(1, -(indentPx + 20), 1, 0)
+		selectBtn.Position = UDim2.fromOffset(indentPx + 20, 0)
+		selectBtn.BackgroundColor3 = (selectedPropTarget == node.inst) and COLORS.ActiveTab or COLORS.Card
+		selectBtn.TextXAlignment = Enum.TextXAlignment.Left
+		selectBtn.TextTruncate = Enum.TextTruncate.AtEnd
+		selectBtn.Parent = row
+		applyTextStyle(
+			selectBtn,
+			node.inst.Name .. " [" .. node.inst.ClassName .. "]",
+			11,
+			Enum.Font.Code,
+			COLORS.Text
+		)
+
+		nodeSelectBtns[node.inst] = selectBtn
+		selectBtn.MouseButton1Click:Connect(function()
+			focusNode(node.inst)
+		end)
+	end
+
+	treeScroll.CanvasSize = UDim2.new(0, 0, 0, #visibleNodes * 27 + 10)
+	if selectedPropTarget then
+		rebuildPropertyDropdowns()
+	end
+end
+
+local function openPropViewer(rootInst, initialInst)
+	currentViewerRoot = rootInst
+	propTitle.Text = UI_NAME .. " - Property viewer: " .. rootInst.Name
+	propSearch.Text = ""
+	openDropdowns = {}
+	collapsedParents = {}
+	selectedPropTarget = initialInst or rootInst
+	propWin.Visible = true
+	renderHierarchyTree()
+end
+
+--// STUDIOSTEALER - AUDIO LOGGER (SMALLER WINDOW)
+local audioSg = Instance.new("ScreenGui")
+audioSg.Name = UI_NAME .. "_AudioLogger"
+audioSg.ResetOnSpawn = false
+audioSg.IgnoreGuiInset = true
+audioSg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+audioSg.Parent = playerGui
+
+local audioWin = Instance.new("Frame")
+audioWin.Name = "AudioLoggerWindow"
+audioWin.Size = UDim2.fromOffset(500, 330)
+audioWin.Position = UDim2.new(0.5, -120, 0.5, -130)
+audioWin.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+audioWin.BorderSizePixel = 0
+audioWin.Visible = false
+audioWin.Parent = audioSg
+grad(audioWin, COLORS.BgTop, COLORS.BgBottom, 135)
+
+local audioTop = Instance.new("Frame")
+audioTop.Size = UDim2.new(1, 0, 0, 34)
+audioTop.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+audioTop.BorderSizePixel = 0
+audioTop.Parent = audioWin
+grad(audioTop, COLORS.HeaderBlue1, COLORS.HeaderBlue2, 0)
+makeDraggable(audioTop, audioWin)
+
+local audioTitle = Instance.new("TextLabel")
+audioTitle.Size = UDim2.new(1, -44, 1, 0)
+audioTitle.Position = UDim2.fromOffset(10, 0)
+audioTitle.BackgroundTransparency = 1
+audioTitle.TextXAlignment = Enum.TextXAlignment.Left
+audioTitle.TextTruncate = Enum.TextTruncate.AtEnd
+audioTitle.Parent = audioTop
+applyTextStyle(audioTitle, UI_NAME .. " - audio logger", 13, Enum.Font.GothamBold, COLORS.Text)
+
+local audioClose = Instance.new("TextButton")
+audioClose.Size = UDim2.fromOffset(24, 24)
+audioClose.Position = UDim2.new(1, -30, 0.5, -12)
+audioClose.BackgroundColor3 = COLORS.Close
+audioClose.Parent = audioTop
+applyTextStyle(audioClose, "X", 11, Enum.Font.GothamBold, COLORS.Text)
+audioClose.MouseButton1Click:Connect(function()
+	audioWin.Visible = false
+end)
+
+local audioSide = Instance.new("Frame")
+audioSide.Size = UDim2.new(0, 112, 1, -34)
+audioSide.Position = UDim2.fromOffset(0, 34)
+audioSide.BackgroundColor3 = COLORS.Sidebar
+audioSide.BorderSizePixel = 0
+audioSide.Parent = audioWin
+
+local audioSideLayout = Instance.new("UIListLayout")
+audioSideLayout.Padding = UDim.new(0, 4)
+audioSideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+audioSideLayout.Parent = audioSide
+
+local audioSidePad = Instance.new("UIPadding")
+audioSidePad.PaddingTop = UDim.new(0, 6)
+audioSidePad.PaddingLeft = UDim.new(0, 6)
+audioSidePad.PaddingRight = UDim.new(0, 6)
+audioSidePad.Parent = audioSide
+
+local audioContent = Instance.new("Frame")
+audioContent.Size = UDim2.new(1, -112, 1, -34)
+audioContent.Position = UDim2.fromOffset(112, 34)
+audioContent.BackgroundTransparency = 1
+audioContent.Parent = audioWin
+
+--// BASE ROBLOX & STUDIOSTEALER SOUND FILTER
+local BASE_ROBLOX_SOUND_NAMES = {
+	running = true,
+	jumping = true,
+	landing = true,
+	falling = true,
+	gettingup = true,
+	freefalling = true,
+	climbing = true,
+	swimming = true,
+	died = true,
+	splashing = true,
+	hover = true,
+	click = true,
+	button = true,
+	sound = true,
+}
+
+local BASE_ROBLOX_SOUND_IDS = {
+	["12221967"] = true,
+	["12221976"] = true,
+	["12222005"] = true,
+	["12222030"] = true,
+	["12222058"] = true,
+	["12222076"] = true,
+	["12222084"] = true,
+	["12222095"] = true,
+	["12222124"] = true,
+	["12222140"] = true,
+	["12222200"] = true,
+	["12222216"] = true,
+	["12222242"] = true,
+	["12222253"] = true,
+	["12222267"] = true,
+	["12222276"] = true,
+	["12222284"] = true,
+	["12222325"] = true,
+	["9113438982"] = true,
+	["9113439120"] = true,
+	["9113439224"] = true,
+	["9113439345"] = true,
+	["9113439441"] = true,
+	["9113439523"] = true,
+	["9113439618"] = true,
+	["9113439711"] = true,
+	["9113439805"] = true,
+	["9113439902"] = true,
+}
+
+local function isStudioStealerInstance(inst)
+	if not inst then
+		return false
+	end
+	local ok, inUi = pcall(function()
+		return inst:IsDescendantOf(playerGui) and (
+			string.find(string.lower(inst:GetFullName()), string.lower(UI_NAME), 1, true) ~= nil
+		)
+	end)
+	if ok and inUi then
+		return true
+	end
+	local n = string.lower(tostring(inst.Name or ""))
+	return string.sub(n, 1, 19) == "studiostealerpreview_"
+end
+
+local function isBaseRobloxSound(soundInst)
+	if not soundInst or not soundInst:IsA("Sound") then
+		return true
+	end
+
+	if isStudioStealerInstance(soundInst) then
+		return true
+	end
+
+	local name = tostring(soundInst.Name or "")
+	local lowerName = string.lower(name)
+	if BASE_ROBLOX_SOUND_NAMES[lowerName] then
+		return true
+	end
+
+	local idStr = tostring(soundInst.SoundId or "")
+	if idStr == "" or string.find(string.lower(idStr), "rbxasset://", 1, true) ~= nil then
+		return true
+	end
+
+	local numId = string.match(idStr, "%d+")
+	if numId and BASE_ROBLOX_SOUND_IDS[numId] then
+		return true
+	end
+
+	local fullPath = name
+	pcall(function()
+		fullPath = string.lower(soundInst:GetFullName())
+	end)
+	if string.find(fullPath, "experiencechat", 1, true) ~= nil or string.find(fullPath, "freecam", 1, true) ~= nil then
+		return true
+	end
+
+	return false
+end
+
+local function getSoundDedupeKey(soundInst)
+	local idStr = tostring(soundInst.SoundId or "")
+	local numId = string.match(idStr, "%d+") or idStr
+	local fullPath = tostring(soundInst.Name or "")
+	pcall(function()
+		fullPath = soundInst:GetFullName()
+	end)
+	return tostring(numId) .. "|" .. tostring(soundInst.Name or "") .. "|" .. tostring(fullPath)
+end
+
+local seenMainSoundKeys = {}
+local autoScannerEnabled = true
+local activePreviewSound = nil
+
+local function stopActivePreview()
+	if activePreviewSound then
+		pcall(function()
+			activePreviewSound:Stop()
+			activePreviewSound:Destroy()
+		end)
+		activePreviewSound = nil
+	end
+end
+
+local function playLoudAndDestroyOnStop(soundId, soundName)
+	stopActivePreview()
+	if not soundId or soundId == "" then
+		sendNotification("No SoundId on " .. tostring(soundName))
+		return
+	end
+
+	local preview = Instance.new("Sound")
+	preview.Name = "StudioStealerPreview_" .. tostring(soundName)
+	preview.SoundId = tostring(soundId)
+	preview.Volume = 10
+	preview.Looped = false
+	preview.Parent = SoundService
+	activePreviewSound = preview
+
+	local cleanedUp = false
+	local function cleanup()
+		if cleanedUp then
+			return
+		end
+		cleanedUp = true
+		if activePreviewSound == preview then
+			activePreviewSound = nil
+		end
+		pcall(function()
+			preview:Stop()
+			preview:Destroy()
+		end)
+	end
+
+	preview.Ended:Connect(cleanup)
+	preview.Stopped:Connect(cleanup)
+
+	local ok = pcall(function()
+		preview:Play()
+	end)
+	if not ok then
+		cleanup()
+		sendNotification("Failed to play sound: " .. tostring(soundName))
+		return
+	end
+
+	sendNotification("Playing (Vol 10): " .. tostring(soundName) .. " — destroys on stop")
+
+	task.delay(30, function()
+		if not cleanedUp and preview.Parent then
+			cleanup()
+		end
+	end)
+end
+
+local function createSoundEntryRow(parentScroll, soundObj, orderIndex)
+	local soundName = soundObj.Name
+	local soundId = tostring(soundObj.SoundId or "")
+	local fullPath = soundObj.Name
+	pcall(function()
+		fullPath = soundObj:GetFullName()
+	end)
+
+	local row = Instance.new("Frame")
+	row.Name = "SoundRow_" .. tostring(orderIndex)
+	row.Size = UDim2.new(1, -8, 0, 44)
+	row.BackgroundColor3 = COLORS.Card
+	row.BorderSizePixel = 0
+	row.LayoutOrder = orderIndex
+	row.Parent = parentScroll
+
+	local micBtn = Instance.new("TextButton")
+	micBtn.Size = UDim2.fromOffset(30, 32)
+	micBtn.Position = UDim2.fromOffset(6, 6)
+	micBtn.BackgroundColor3 = COLORS.BtnBlue
+	micBtn.Parent = row
+	applyTextStyle(micBtn, "🎤", 14, Enum.Font.GothamBold, COLORS.Text)
+
+	micBtn.MouseButton1Click:Connect(function()
+		playLoudAndDestroyOnStop(soundId, soundName)
+	end)
+
+	local copyIdBtn = Instance.new("TextButton")
+	copyIdBtn.Size = UDim2.fromOffset(64, 32)
+	copyIdBtn.Position = UDim2.new(1, -70, 0, 6)
+	copyIdBtn.BackgroundColor3 = COLORS.CardAlt
+	copyIdBtn.Parent = row
+	applyTextStyle(copyIdBtn, "Copy ID", 11, Enum.Font.GothamBold, COLORS.Text)
+
+	copyIdBtn.MouseButton1Click:Connect(function()
+		local numId = string.match(soundId, "%d+") or soundId
+		copyText(numId, "Copied Sound ID (" .. numId .. ") to clipboard!")
+	end)
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -116, 1, -6)
+	label.Position = UDim2.fromOffset(42, 3)
+	label.BackgroundTransparency = 1
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.Parent = row
+	applyTextStyle(
+		label,
+		soundName .. "  |  " .. (soundId ~= "" and soundId or "No ID") .. "\n" .. fullPath,
+		11,
+		Enum.Font.Code,
+		COLORS.Text
+	)
+end
+
+local audioPages = {}
+local audioTabBtns = {}
+
+local function createAudioTab(name, order)
+	local page = Instance.new("Frame")
+	page.Name = name .. "AudioPage"
+	page.Size = UDim2.new(1, -12, 1, -12)
+	page.Position = UDim2.fromOffset(6, 6)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.Visible = false
+	page.Parent = audioContent
+	audioPages[name] = page
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 28)
+	btn.BackgroundColor3 = COLORS.Card
+	btn.AutoButtonColor = false
+	btn.LayoutOrder = order
+	btn.Parent = audioSide
+	applyTextStyle(btn, name, 11, Enum.Font.GothamBold, COLORS.Muted)
+
+	btn.MouseButton1Click:Connect(function()
+		for k, p in pairs(audioPages) do
+			p.Visible = (k == name)
+		end
+		for k, b in pairs(audioTabBtns) do
+			local active = (k == name)
+			b.BackgroundColor3 = active and COLORS.ActiveTab or COLORS.Card
+			b.TextColor3 = active and COLORS.Text or COLORS.Muted
+		end
+	end)
+
+	audioTabBtns[name] = btn
+	return page
+end
+
+local audioMainPage = createAudioTab("Main", 1)
+local audioGamePage = createAudioTab("Game", 2)
+local audioWorkspacePage = createAudioTab("Workspace", 3)
+local audioLightingPage = createAudioTab("Lighting", 4)
+local audioSoundServicePage = createAudioTab("SoundService", 5)
+local audioPlayersPage = createAudioTab("Players", 6)
+
+--// AUDIO LOGGER MAIN TAB (HOW TO USE + AUTO-SCANNER TOGGLE + RECORDED LIST)
+local toggleAutoBtn = Instance.new("TextButton")
+toggleAutoBtn.Size = UDim2.fromOffset(128, 24)
+toggleAutoBtn.Position = UDim2.fromOffset(0, 0)
+toggleAutoBtn.BackgroundColor3 = COLORS.Success
+toggleAutoBtn.Parent = audioMainPage
+applyTextStyle(toggleAutoBtn, "Auto Scan: ON", 10, Enum.Font.GothamBold, COLORS.Text)
+
+local clearAutoBtn = Instance.new("TextButton")
+clearAutoBtn.Size = UDim2.fromOffset(68, 24)
+clearAutoBtn.Position = UDim2.new(1, -68, 0, 0)
+clearAutoBtn.BackgroundColor3 = COLORS.Close
+clearAutoBtn.Parent = audioMainPage
+applyTextStyle(clearAutoBtn, "Clear", 10, Enum.Font.GothamBold, COLORS.Text)
+
+local howToUseBox = Instance.new("TextBox")
+howToUseBox.Size = UDim2.new(1, 0, 0, 86)
+howToUseBox.Position = UDim2.fromOffset(0, 28)
+howToUseBox.BackgroundColor3 = COLORS.Card
+howToUseBox.TextWrapped = true
+howToUseBox.TextXAlignment = Enum.TextXAlignment.Left
+howToUseBox.TextYAlignment = Enum.TextYAlignment.Top
+howToUseBox.ClearTextOnFocus = false
+howToUseBox.TextEditable = false
+howToUseBox.Parent = audioMainPage
+applyTextStyle(howToUseBox, table.concat({
+	"How to Use Audio Logger:",
+	"• Toggle Auto Scan ON/OFF to control automatic sound recording (ignores StudioStealer & base sounds).",
+	"• Use Game, Workspace, Lighting, SoundService, or Players tabs and click Scan to find sounds.",
+	"• Click 🎤 to play at Vol 10 (auto-destroys on stop) or Copy ID to copy the numeric Sound ID.",
+}, "\n"), 10, Enum.Font.Code, COLORS.Text)
+
+local autoScroll = Instance.new("ScrollingFrame")
+autoScroll.Size = UDim2.new(1, 0, 1, -120)
+autoScroll.Position = UDim2.fromOffset(0, 120)
+autoScroll.BackgroundTransparency = 1
+autoScroll.BorderSizePixel = 0
+autoScroll.ScrollBarThickness = 4
+autoScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+autoScroll.Parent = audioMainPage
+
+local autoLayout = Instance.new("UIListLayout")
+autoLayout.Padding = UDim.new(0, 4)
+autoLayout.SortOrder = Enum.SortOrder.LayoutOrder
+autoLayout.Parent = autoScroll
+
+local autoCount = 0
+local function recordMainOnce(soundInst, bypassToggle)
+	if not bypassToggle and not autoScannerEnabled then
+		return
+	end
+	if isBaseRobloxSound(soundInst) then
+		return
+	end
+	local key = getSoundDedupeKey(soundInst)
+	if seenMainSoundKeys[key] then
+		return
+	end
+	seenMainSoundKeys[key] = true
+	autoCount += 1
+	createSoundEntryRow(autoScroll, soundInst, autoCount)
+	autoScroll.CanvasSize = UDim2.new(0, 0, 0, autoCount * 48 + 8)
+end
+
+toggleAutoBtn.MouseButton1Click:Connect(function()
+	autoScannerEnabled = not autoScannerEnabled
+	toggleAutoBtn.Text = autoScannerEnabled and "Auto Scan: ON" or "Auto Scan: OFF"
+	toggleAutoBtn.BackgroundColor3 = autoScannerEnabled and COLORS.Success or COLORS.CardAlt
+	sendNotification(autoScannerEnabled and "Auto scanner enabled." or "Auto scanner disabled.")
+end)
+
+clearAutoBtn.MouseButton1Click:Connect(function()
+	for _, child in ipairs(autoScroll:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+	table.clear(seenMainSoundKeys)
+	autoCount = 0
+	autoScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+end)
+
+local function buildScanTab(page, rootContainer, labelText)
+	local scanBtn = Instance.new("TextButton")
+	scanBtn.Size = UDim2.new(1, 0, 0, 26)
+	scanBtn.Position = UDim2.fromOffset(0, 0)
+	scanBtn.BackgroundColor3 = COLORS.BtnBlue
+	scanBtn.Parent = page
+	applyTextStyle(scanBtn, "Scan " .. labelText, 11, Enum.Font.GothamBold, COLORS.Text)
+
+	local resultsScroll = Instance.new("ScrollingFrame")
+	resultsScroll.Size = UDim2.new(1, 0, 1, -32)
+	resultsScroll.Position = UDim2.fromOffset(0, 32)
+	resultsScroll.BackgroundTransparency = 1
+	resultsScroll.BorderSizePixel = 0
+	resultsScroll.ScrollBarThickness = 4
+	resultsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	resultsScroll.Parent = page
+
+	local resultsLayout = Instance.new("UIListLayout")
+	resultsLayout.Padding = UDim.new(0, 4)
+	resultsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	resultsLayout.Parent = resultsScroll
+
+	scanBtn.MouseButton1Click:Connect(function()
+		for _, child in ipairs(resultsScroll:GetChildren()) do
+			if child:IsA("GuiObject") then
+				child:Destroy()
+			end
+		end
+
+		local localSeen = {}
+		local foundCount = 0
+
+		local ok, descendants = pcall(function()
+			return rootContainer:GetDescendants()
+		end)
+
+		if ok and descendants then
+			for _, desc in ipairs(descendants) do
+				if desc:IsA("Sound") and not isBaseRobloxSound(desc) then
+					local dedupeKey = getSoundDedupeKey(desc)
+					if not localSeen[dedupeKey] then
+						localSeen[dedupeKey] = true
+						foundCount += 1
+						createSoundEntryRow(resultsScroll, desc, foundCount)
+						recordMainOnce(desc, false)
+					end
+				end
+			end
+		end
+
+		resultsScroll.CanvasSize = UDim2.new(0, 0, 0, foundCount * 48 + 8)
+		sendNotification("Scanned " .. labelText .. ": found " .. tostring(foundCount) .. " sounds")
+	end)
+end
+
+buildScanTab(audioGamePage, game, "Game")
+buildScanTab(audioWorkspacePage, workspace, "Workspace")
+buildScanTab(audioLightingPage, Lighting, "Lighting")
+buildScanTab(audioSoundServicePage, SoundService, "SoundService")
+buildScanTab(audioPlayersPage, Players, "Players")
+
+--// MAIN WINDOW ("StudioStealer")
+local sg = Instance.new("ScreenGui")
+sg.Name = UI_NAME
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+sg.Parent = playerGui
+
+do
+	local notifFrame = Instance.new("Frame")
+	notifFrame.Name = "CopyNotification"
+	notifFrame.Size = UDim2.fromOffset(330, 34)
+	notifFrame.Position = UDim2.new(0.5, -165, 0, 14)
+	notifFrame.BackgroundColor3 = COLORS.BtnBlue
+	notifFrame.BorderSizePixel = 0
+	notifFrame.Visible = false
+	notifFrame.ZIndex = 50
+	notifFrame.Parent = sg
+
+	local notifLabel = Instance.new("TextLabel")
+	notifLabel.Size = UDim2.new(1, -16, 1, 0)
+	notifLabel.Position = UDim2.fromOffset(8, 0)
+	notifLabel.BackgroundTransparency = 1
+	notifLabel.TextXAlignment = Enum.TextXAlignment.Center
+	notifLabel.ZIndex = 51
+	notifLabel.Parent = notifFrame
+	applyTextStyle(notifLabel, "", 12, Enum.Font.GothamBold, COLORS.Text)
+
+	local notifToken = 0
+	notifyFn = function(msg)
+		notifToken += 1
+		local myToken = notifToken
+		notifLabel.Text = msg
+		notifFrame.Visible = true
+		task.delay(2.2, function()
+			if notifToken == myToken and notifFrame and notifFrame.Parent then
+				notifFrame.Visible = false
+			end
+		end)
+	end
+end
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(620, 390)
+main.Position = UDim2.new(0.5, -310, 0.5, -195)
+main.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+main.BorderSizePixel = 0
+main.Visible = true
+main.Parent = sg
+grad(main, COLORS.BgTop, COLORS.BgBottom, 135)
+
+local showToggleBtn = Instance.new("TextButton")
+showToggleBtn.Name = "ShowToggle"
+showToggleBtn.Size = UDim2.fromOffset(120, 28)
+showToggleBtn.Position = UDim2.fromOffset(12, 56)
+showToggleBtn.BackgroundColor3 = COLORS.BtnBlue
+showToggleBtn.Visible = false
+showToggleBtn.Parent = sg
+applyTextStyle(showToggleBtn, "Show " .. UI_NAME, 12, Enum.Font.GothamBold, COLORS.Text)
+
+local function setGuiHidden(hidden)
+	main.Visible = not hidden
+	showToggleBtn.Visible = hidden
+end
+
+showToggleBtn.MouseButton1Click:Connect(function()
+	setGuiHidden(false)
+end)
+
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 42)
+topBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+topBar.BorderSizePixel = 0
+topBar.Parent = main
+grad(topBar, COLORS.HeaderBlue1, COLORS.HeaderBlue2, 0)
+makeDraggable(topBar, main)
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -135, 1, 0)
+titleLabel.Position = UDim2.fromOffset(14, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = topBar
+applyTextStyle(titleLabel, UI_NAME, 16, Enum.Font.GothamBold, COLORS.Text)
+
+local hideBtn = Instance.new("TextButton")
+hideBtn.Name = "Hide"
+hideBtn.Size = UDim2.fromOffset(52, 28)
+hideBtn.Position = UDim2.new(1, -94, 0.5, -14)
+hideBtn.BackgroundColor3 = COLORS.CardAlt
+hideBtn.Parent = topBar
+applyTextStyle(hideBtn, "Hide", 12, Enum.Font.GothamBold, COLORS.Text)
+hideBtn.MouseButton1Click:Connect(function()
+	setGuiHidden(true)
+end)
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "Close"
+closeBtn.Size = UDim2.fromOffset(28, 28)
+closeBtn.Position = UDim2.new(1, -36, 0.5, -14)
+closeBtn.BackgroundColor3 = COLORS.Close
+closeBtn.Parent = topBar
+applyTextStyle(closeBtn, "X", 13, Enum.Font.GothamBold, COLORS.Text)
+closeBtn.MouseButton1Click:Connect(function()
+	stopActivePreview()
+	sg:Destroy()
+	propSg:Destroy()
+	audioSg:Destroy()
+end)
+
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, 140, 1, -42)
+sidebar.Position = UDim2.fromOffset(0, 42)
+sidebar.BackgroundColor3 = COLORS.Sidebar
+sidebar.BorderSizePixel = 0
+sidebar.Parent = main
+
+local sideLayout = Instance.new("UIListLayout")
+sideLayout.Padding = UDim.new(0, 6)
+sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+sideLayout.Parent = sidebar
+
+local sidePad = Instance.new("UIPadding")
+sidePad.PaddingTop = UDim.new(0, 10)
+sidePad.PaddingLeft = UDim.new(0, 10)
+sidePad.PaddingRight = UDim.new(0, 10)
+sidePad.Parent = sidebar
+
+local content = Instance.new("Frame")
+content.Name = "Content"
+content.Size = UDim2.new(1, -140, 1, -42)
+content.Position = UDim2.fromOffset(140, 42)
+content.BackgroundTransparency = 1
+content.Parent = main
+
+--// LOGS PAGE
+local logsContainer = Instance.new("Frame")
+logsContainer.Name = "LogsPage"
+logsContainer.Size = UDim2.new(1, -20, 1, -20)
+logsContainer.Position = UDim2.fromOffset(10, 10)
+logsContainer.BackgroundTransparency = 1
+logsContainer.BorderSizePixel = 0
+logsContainer.Visible = false
+logsContainer.Parent = content
+
+local clearLogsBtn = Instance.new("TextButton")
+clearLogsBtn.Name = "ClearLogs"
+clearLogsBtn.Size = UDim2.fromOffset(110, 30)
+clearLogsBtn.Position = UDim2.fromOffset(0, 0)
+clearLogsBtn.BackgroundColor3 = COLORS.Close
+clearLogsBtn.Parent = logsContainer
+applyTextStyle(clearLogsBtn, "Clear Logs", 12, Enum.Font.GothamBold, COLORS.Text)
+
+local logsScroll = Instance.new("ScrollingFrame")
+logsScroll.Size = UDim2.new(1, 0, 1, -38)
+logsScroll.Position = UDim2.fromOffset(0, 38)
+logsScroll.BackgroundTransparency = 1
+logsScroll.BorderSizePixel = 0
+logsScroll.ScrollBarThickness = 5
+logsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+logsScroll.Parent = logsContainer
+
+local logsList = Instance.new("UIListLayout")
+logsList.Padding = UDim.new(0, 8)
+logsList.SortOrder = Enum.SortOrder.LayoutOrder
+logsList.Parent = logsScroll
+
+local logItems = {}
+local logCounter = 0
+
+local function refreshLogsCanvas()
+	local h = 0
+	for _, item in ipairs(logItems) do
+		if item.frame and item.frame.Parent then
+			h += item.frame.AbsoluteSize.Y + 8
+		end
+	end
+	logsScroll.CanvasSize = UDim2.new(0, 0, 0, h + 16)
+end
+
+clearLogsBtn.MouseButton1Click:Connect(function()
+	for _, child in ipairs(logsScroll:GetChildren()) do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+	table.clear(logItems)
+	logCounter = 0
+	logsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+end)
+
+local function toSingleLine(str)
+	return string.gsub(str, "[\r\n]+", " ")
+end
+
+local function pushLog(tag, title, bodyText, previewId, uiTargetInfo, expandableCode, lineCount)
+	logCounter += 1
+	local hasImg = (previewId and previewId ~= "")
+	local hasProps = (uiTargetInfo ~= nil)
+	local isExpandable = (expandableCode ~= nil and expandableCode ~= "")
+	local overFiveHundred = isExpandable and ((lineCount or 0) > 500)
+	local expanded = false
+
+	local fullCopyText = isExpandable and expandableCode or ("[" .. tag .. "] " .. title .. "\n" .. bodyText)
+	local overLimitNoticeText = "Reconstruction script is over 500 lines (" .. tostring(lineCount) .. " lines) and was copied to your clipboard."
+	local collapsedLine = overFiveHundred
+		and ("[" .. tag .. "] " .. title .. " — " .. overLimitNoticeText)
+		or (isExpandable
+			and ("[" .. tag .. "] " .. title .. " — " .. toSingleLine(expandableCode))
+			or ("[" .. tag .. "] " .. title .. " — " .. toSingleLine(bodyText)))
+
+	local card = Instance.new("Frame")
+	card.Name = "LogEntry_" .. logCounter
+	card.Size = UDim2.new(1, -10, 0, hasImg and 130 or 86)
+	card.BackgroundColor3 = COLORS.Card
+	card.BorderSizePixel = 0
+	card.LayoutOrder = logCounter
+	card.Parent = logsScroll
+
+	local copyBtn = Instance.new("TextButton")
+	copyBtn.Size = UDim2.fromOffset(56, 22)
+	copyBtn.Position = UDim2.new(1, -64, 0, 6)
+	copyBtn.BackgroundColor3 = COLORS.BtnBlue
+	copyBtn.Parent = card
+	applyTextStyle(copyBtn, "Copy", 11, Enum.Font.GothamBold, COLORS.Text)
+
+	copyBtn.MouseButton1Click:Connect(function()
+		local ok = copyText(fullCopyText, "Copied " .. tag .. " log to your clipboard!")
+		copyBtn.Text = ok and "Copied!" or "NoClip"
+		task.delay(1, function()
+			if copyBtn and copyBtn.Parent then
+				copyBtn.Text = "Copy"
+			end
+		end)
+	end)
+
+	local nextLeftBtnX = -64
+
+	if isExpandable then
+		nextLeftBtnX -= 76
+		local expandBtn = Instance.new("TextButton")
+		expandBtn.Size = UDim2.fromOffset(70, 22)
+		expandBtn.Position = UDim2.new(1, nextLeftBtnX, 0, 6)
+		expandBtn.BackgroundColor3 = COLORS.CardAlt
+		expandBtn.Parent = card
+		applyTextStyle(expandBtn, "Expand", 11, Enum.Font.GothamBold, COLORS.Text)
+
+		local textBox = Instance.new("TextBox")
+		textBox.Size = UDim2.new(1, -16, 1, -34)
+		textBox.Position = UDim2.fromOffset(8, 30)
+		textBox.BackgroundColor3 = COLORS.Sidebar
+		textBox.TextWrapped = overFiveHundred
+		textBox.TextTruncate = overFiveHundred and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+		textBox.TextXAlignment = Enum.TextXAlignment.Left
+		textBox.TextYAlignment = Enum.TextYAlignment.Top
+		textBox.ClearTextOnFocus = false
+		textBox.TextEditable = false
+		textBox.Parent = card
+		applyTextStyle(textBox, overFiveHundred and overLimitNoticeText or collapsedLine, 11, Enum.Font.Code, COLORS.Text)
+
+		expandBtn.MouseButton1Click:Connect(function()
+			expanded = not expanded
+			expandBtn.Text = expanded and "Collapse" or "Expand"
+			if expanded then
+				local linesShown = math.min(lineCount or 1, 500)
+				textBox.TextWrapped = true
+				textBox.TextTruncate = Enum.TextTruncate.None
+				textBox.Text = expandableCode
+				card.Size = UDim2.new(1, -10, 0, math.max(150, linesShown * 14 + 44))
+			else
+				textBox.TextWrapped = overFiveHundred
+				textBox.TextTruncate = overFiveHundred and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+				textBox.Text = overFiveHundred and overLimitNoticeText or collapsedLine
+				card.Size = UDim2.new(1, -10, 0, 86)
+			end
+			task.defer(refreshLogsCanvas)
+		end)
+	else
+		if hasProps then
+			nextLeftBtnX -= 112
+			local propsBtn = Instance.new("TextButton")
+			propsBtn.Size = UDim2.fromOffset(106, 22)
+			propsBtn.Position = UDim2.new(1, nextLeftBtnX, 0, 6)
+			propsBtn.BackgroundColor3 = COLORS.HeaderBlue2
+			propsBtn.Parent = card
+			applyTextStyle(propsBtn, "View Properties", 11, Enum.Font.GothamBold, COLORS.Text)
+
+			propsBtn.MouseButton1Click:Connect(function()
+				openPropViewer(uiTargetInfo.root, uiTargetInfo.selected)
+			end)
+		end
+
+		local rightInset = math.abs(nextLeftBtnX) + 8
+		local textBox = Instance.new("TextBox")
+		textBox.Size = UDim2.new(1, (hasImg and -82 or -8) - rightInset, 1, -12)
+		textBox.Position = UDim2.fromOffset(hasImg and 82 or 8, 6)
+		textBox.BackgroundTransparency = 1
+		textBox.TextWrapped = true
+		textBox.TextXAlignment = Enum.TextXAlignment.Left
+		textBox.TextYAlignment = Enum.TextYAlignment.Top
+		textBox.ClearTextOnFocus = false
+		textBox.TextEditable = false
+		textBox.Parent = card
+		applyTextStyle(textBox, "[" .. tag .. "] " .. title .. "\n" .. bodyText, 11, Enum.Font.Code, COLORS.Text)
+
+		if hasImg then
+			local thumb = Instance.new("ImageLabel")
+			thumb.Size = UDim2.fromOffset(66, 66)
+			thumb.Position = UDim2.fromOffset(8, 8)
+			thumb.BackgroundColor3 = COLORS.Sidebar
+			thumb.BorderSizePixel = 0
+			thumb.Image = previewId
+			thumb.Parent = card
+		end
+	end
+
+	table.insert(logItems, { frame = card })
+	task.defer(refreshLogsCanvas)
+end
+
+--// TABS (Main, Logs, UI, Decals, Sounds)
+local pages = { Logs = logsContainer }
+local tabButtons = {}
+
+local function createTab(name, order)
+	local page = pages[name]
+	if not page then
+		page = Instance.new("Frame")
+		page.Name = name .. "Page"
+		page.Size = UDim2.new(1, -20, 1, -20)
+		page.Position = UDim2.fromOffset(10, 10)
+		page.BackgroundTransparency = 1
+		page.BorderSizePixel = 0
+		page.Visible = false
+		page.Parent = content
+		pages[name] = page
+	end
+
+	local btn = Instance.new("TextButton")
+	btn.Name = name .. "Tab"
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.BackgroundColor3 = COLORS.Card
+	btn.AutoButtonColor = false
+	btn.LayoutOrder = order
+	btn.Parent = sidebar
+	applyTextStyle(btn, name, 13, Enum.Font.GothamBold, COLORS.Muted)
+
+	btn.MouseButton1Click:Connect(function()
+		for k, p in pairs(pages) do
+			p.Visible = (k == name)
+		end
+		for k, b in pairs(tabButtons) do
+			local active = (k == name)
+			b.BackgroundColor3 = active and COLORS.ActiveTab or COLORS.Card
+			b.TextColor3 = active and COLORS.Text or COLORS.Muted
+		end
+	end)
+
+	tabButtons[name] = btn
+	return page
+end
+
+local mainPage = createTab("Main", 1)
+createTab("Logs", 2)
+local uiPage = createTab("UI", 3)
+local decalsPage = createTab("Decals", 4)
+local soundsPage = createTab("Sounds", 5)
+
+--// MAIN TAB
+do
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 1, 0)
+	card.BackgroundColor3 = COLORS.Card
+	card.BorderSizePixel = 0
+	card.Parent = mainPage
+
+	local notes = Instance.new("TextBox")
+	notes.Size = UDim2.new(1, -24, 1, -24)
+	notes.Position = UDim2.fromOffset(12, 12)
+	notes.BackgroundTransparency = 1
+	notes.TextWrapped = true
+	notes.TextXAlignment = Enum.TextXAlignment.Left
+	notes.TextYAlignment = Enum.TextYAlignment.Top
+	notes.ClearTextOnFocus = false
+	notes.TextEditable = false
+	notes.Parent = card
+	applyTextStyle(notes, table.concat({
+		UI_NAME .. " — Main",
+		"Made by: ithinkurcool7",
+		"",
+		"Update Notes:",
+		"• Parent Frame Only mode wraps the reconstructed frame inside a ScreenGui for Studio / StarterGui / CoreGui.",
+		"• Audio logger auto-scanner is togglable and ignores StudioStealer & base sounds.",
+		"• Reconstructs visible GUIs and all descendants; auto-copies scripts over 500 lines.",
+		"• Copy notifications pop up whenever something is copied.",
+		"",
+		"How It Works:",
+		"Choose a tab on the left, click an action button, then click your target UI or part.",
+	}, "\n"), 12, Enum.Font.Gotham, COLORS.Text)
+end
+
+--// PICKER SYSTEM
+local activePickerConn = nil
+
+local function isChatOrFullscreenWrapper(g)
+	local nameLow = string.lower(g.Name)
+	local fullLow = g.Name
+	pcall(function()
+		fullLow = string.lower(g:GetFullName())
+	end)
+	local isChatRelated = string.find(nameLow, "chat", 1, true) ~= nil or string.find(fullLow, "experiencechat", 1, true) ~= nil
+	local isHuge = g.AbsoluteSize.X > 650 and g.AbsoluteSize.Y > 300
+	local mostlyInvisible = g.BackgroundTransparency >= 0.95
+	return (isChatRelated and mostlyInvisible) or (isHuge and mostlyInvisible and not g:IsA("TextLabel") and not g:IsA("TextButton") and not g:IsA("ImageLabel") and not g:IsA("ImageButton"))
+end
+
+local function isMeaningfulGui(g)
+	if not g:IsA("GuiObject") or not g.Visible then
+		return false
+	end
+	if isChatOrFullscreenWrapper(g) then
+		return false
+	end
+	if g:IsA("TextLabel") or g:IsA("TextButton") or g:IsA("TextBox") then
+		return true
+	end
+	if g:IsA("ImageLabel") or g:IsA("ImageButton") then
+		return true
+	end
+	return g.BackgroundTransparency < 0.98
+end
+
+local function pickInstance(predicate)
+	if activePickerConn then
+		activePickerConn:Disconnect()
+		activePickerConn = nil
+	end
+
+	activePickerConn = UserInputService.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			local guiStack = playerGui:GetGuiObjectsAtPosition(input.Position.X, input.Position.Y)
+
+			for _, g in ipairs(guiStack) do
+				local insideOwnUi = g:IsDescendantOf(main) or g:IsDescendantOf(propWin) or g:IsDescendantOf(audioWin) or g == showToggleBtn
+				if not insideOwnUi and isMeaningfulGui(g) then
+					if predicate(g) then
+						if activePickerConn then
+							activePickerConn:Disconnect()
+							activePickerConn = nil
+						end
+						return
+					end
+				end
+			end
+
+			for _, g in ipairs(guiStack) do
+				local insideOwnUi = g:IsDescendantOf(main) or g:IsDescendantOf(propWin) or g:IsDescendantOf(audioWin) or g == showToggleBtn
+				if not insideOwnUi and g.Visible and not isChatOrFullscreenWrapper(g) then
+					if predicate(g) then
+						if activePickerConn then
+							activePickerConn:Disconnect()
+							activePickerConn = nil
+						end
+						return
+					end
+				end
+			end
+
+			if mouse.Target and predicate(mouse.Target) then
+				if activePickerConn then
+					activePickerConn:Disconnect()
+					activePickerConn = nil
+				end
+			end
+		end
+	end)
+end
+
+local function findScreenGuiAncestor(inst)
+	local p = inst.Parent
+	while p do
+		if p:IsA("ScreenGui") then
+			return p
+		end
+		p = p.Parent
+	end
+	return nil
+end
+
+local function isContainerFrame(inst)
+	return inst ~= nil and (inst:IsA("Frame") or inst:IsA("ScrollingFrame") or inst:IsA("CanvasGroup"))
+end
+
+local function findParentFrameTarget(obj)
+	if isContainerFrame(obj) then
+		return obj
+	end
+	local p = obj.Parent
+	while p and not p:IsA("ScreenGui") do
+		if isContainerFrame(p) then
+			return p
+		end
+		p = p.Parent
+	end
+	return obj.Parent and obj.Parent:IsA("GuiObject") and obj.Parent or obj
+end
+
+local function buildHierarchy(root)
+	local lines = { root.Name .. " [" .. root.ClassName .. "]" }
+	pcall(function()
+		lines[1] = root:GetFullName() .. " [" .. root.ClassName .. "]"
+	end)
+	local function walk(inst, depth)
+		table.insert(lines, string.rep("  ", depth) .. "- " .. inst.Name .. " (" .. inst.ClassName .. ")")
+		for _, child in ipairs(inst:GetChildren()) do
+			walk(child, depth + 1)
+		end
+	end
+	for _, child in ipairs(root:GetChildren()) do
+		walk(child, 1)
+	end
+	return table.concat(lines, "\n")
+end
+
+local function captureUiElement(obj, openViewer)
+	if obj:IsA("GuiObject") then
+		local sgAncestor = findScreenGuiAncestor(obj)
+		local root = sgAncestor or obj
+		local rootName = root.Name
+		pcall(function()
+			rootName = root:GetFullName()
+		end)
+		pushLog(
+			"UI",
+			obj.Name .. " (" .. obj.ClassName .. ")",
+			"Clicked: " .. obj.Name .. "\nRoot: " .. rootName .. "\n" .. buildHierarchy(root),
+			nil,
+			{ root = root, selected = obj },
+			nil,
+			nil
+		)
+
+		if openViewer then
+			openPropViewer(root, obj)
+		end
+		return true
+	end
+	return false
+end
+
+--// UI TAB
+do
+	local reconstructParentFrameOnly = false
+
+	local statusBox = Instance.new("TextBox")
+	statusBox.Size = UDim2.new(1, 0, 0, 74)
+	statusBox.Position = UDim2.fromOffset(0, 164)
+	statusBox.BackgroundColor3 = COLORS.Card
+	statusBox.TextWrapped = true
+	statusBox.TextXAlignment = Enum.TextXAlignment.Left
+	statusBox.TextYAlignment = Enum.TextYAlignment.Top
+	statusBox.ClearTextOnFocus = false
+	statusBox.TextEditable = false
+	statusBox.Parent = uiPage
+	applyTextStyle(
+		statusBox,
+		"Select UI: logs hierarchy.\nView UI style: logs hierarchy + opens editable/copyable property viewer.\nReconstruct GUI: rebuilds Whole ScreenGui or Parent Frame Only (wrapped in a ScreenGui).",
+		11,
+		Enum.Font.Code,
+		COLORS.Text
+	)
+
+	local selectUiBtn = makeActionButton(uiPage, "Select UI", 0)
+	selectUiBtn.MouseButton1Click:Connect(function()
+		statusBox.Text = "Click any UI element on screen..."
+		pickInstance(function(obj)
+			if captureUiElement(obj, false) then
+				statusBox.Text = "Logged: " .. obj.Name .. " [" .. obj.ClassName .. "] (Check Logs tab)"
+				return true
+			end
+			return false
+		end)
+	end)
+
+	local viewStyleBtn = makeActionButton(uiPage, "View UI style", 40)
+	viewStyleBtn.MouseButton1Click:Connect(function()
+		statusBox.Text = "Click a UI element to log hierarchy and open properties..."
+		pickInstance(function(obj)
+			if captureUiElement(obj, true) then
+				statusBox.Text = "Logged & opened properties for: " .. obj.Name .. " [" .. obj.ClassName .. "]"
+				return true
+			end
+			return false
+		end)
+	end)
+
+	local scopeToggleBtn = makeActionButton(uiPage, "Reconstruct Scope: Whole ScreenGui", 80)
+	scopeToggleBtn.BackgroundColor3 = COLORS.CardAlt
+	scopeToggleBtn.MouseLeave:Connect(function()
+		tween(scopeToggleBtn, { BackgroundColor3 = reconstructParentFrameOnly and COLORS.Success or COLORS.CardAlt })
+	end)
+	scopeToggleBtn.MouseButton1Click:Connect(function()
+		reconstructParentFrameOnly = not reconstructParentFrameOnly
+		scopeToggleBtn.Text = reconstructParentFrameOnly
+			and "Reconstruct Scope: Parent Frame Only"
+			or "Reconstruct Scope: Whole ScreenGui"
+		scopeToggleBtn.BackgroundColor3 = reconstructParentFrameOnly and COLORS.Success or COLORS.CardAlt
+		statusBox.Text = reconstructParentFrameOnly
+			and "Scope set to Parent Frame Only (puts the frame inside a ScreenGui)."
+			or "Scope set to Whole ScreenGui (reconstructs the entire ScreenGui)."
+	end)
+
+	local reconstructBtn = makeActionButton(uiPage, "Reconstruct GUI", 120)
+	reconstructBtn.MouseButton1Click:Connect(function()
+		statusBox.Text = reconstructParentFrameOnly
+			and "Click any visible UI element to reconstruct its Parent Frame inside a ScreenGui..."
+			or "Click any visible UI element to reconstruct its Whole ScreenGui..."
+		pickInstance(function(obj)
+			if obj:IsA("GuiObject") and obj.Visible then
+				local targetRoot = reconstructParentFrameOnly
+					and findParentFrameTarget(obj)
+					or (findScreenGuiAncestor(obj) or obj)
+				local scopeLabel = reconstructParentFrameOnly and "Parent Frame Only" or "Whole ScreenGui"
+				local code, lineCount = reconstructGuiCode(targetRoot, scopeLabel, reconstructParentFrameOnly)
+				local overLimit = lineCount > 500
+				if overLimit then
+					copyText(code, "Reconstructed " .. scopeLabel .. " (" .. tostring(lineCount) .. " lines) copied to clipboard!")
+				end
+				pushLog(
+					"RECONSTRUCT",
+					targetRoot.Name .. " [" .. scopeLabel .. "] (" .. tostring(lineCount) .. " lines)",
+					"GUI recreation script (" .. scopeLabel .. ") for " .. targetRoot.Name,
+					nil,
+					nil,
+					code,
+					lineCount
+				)
+				statusBox.Text = overLimit
+					and ("Script (" .. scopeLabel .. ") was " .. tostring(lineCount) .. " lines (>500) — copied to clipboard & logged!")
+					or ("Logged reconstruction script (" .. scopeLabel .. ", " .. tostring(lineCount) .. " lines) for: " .. targetRoot.Name)
+				return true
+			end
+			return false
+		end)
+	end)
+end
+
+--// DECALS TAB
+do
+	local previewBox = Instance.new("ImageLabel")
+	previewBox.Size = UDim2.fromOffset(120, 120)
+	previewBox.Position = UDim2.fromOffset(0, 46)
+	previewBox.BackgroundColor3 = COLORS.Card
+	previewBox.BorderSizePixel = 0
+	previewBox.Image = ""
+	previewBox.Parent = decalsPage
+
+	local infoBox = Instance.new("TextBox")
+	infoBox.Size = UDim2.new(1, -130, 0, 120)
+	infoBox.Position = UDim2.fromOffset(130, 46)
+	infoBox.BackgroundColor3 = COLORS.Card
+	infoBox.TextWrapped = true
+	infoBox.TextXAlignment = Enum.TextXAlignment.Left
+	infoBox.TextYAlignment = Enum.TextYAlignment.Top
+	infoBox.ClearTextOnFocus = false
+	infoBox.TextEditable = false
+	infoBox.Parent = decalsPage
+	applyTextStyle(infoBox, "No decal or UI image selected.", 12, Enum.Font.Code, COLORS.Text)
+
+	local pickDecalBtn = makeActionButton(decalsPage, "Select Decal / UI Image", 0)
+	pickDecalBtn.MouseButton1Click:Connect(function()
+		infoBox.Text = "Click a Decal, Texture, Part with Decal, or UI Image..."
+		pickInstance(function(obj)
+			local assetId
+			if obj:IsA("Decal") or obj:IsA("Texture") then
+				assetId = obj.Texture
+			elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+				assetId = obj.Image
+			elseif obj:IsA("BasePart") then
+				local found = obj:FindFirstChildWhichIsA("Decal", true) or obj:FindFirstChildWhichIsA("Texture", true)
+				if found then
+					assetId = found.Texture
+					obj = found
+				end
+			end
+
+			if assetId and assetId ~= "" then
+				local numId = string.match(tostring(assetId), "%d+") or tostring(assetId)
+				previewBox.Image = tostring(assetId)
+				infoBox.Text = "Name: " .. obj.Name .. "\nID: " .. tostring(assetId) .. "\nNumeric ID: " .. numId
+				pushLog("DECAL", obj.Name, "ID: " .. tostring(assetId) .. " | #" .. numId, tostring(assetId), nil, nil, nil)
+				return true
+			end
+			return false
+		end)
+	end)
+end
+
+--// SOUNDS TAB
+do
+	local statusBox = Instance.new("TextBox")
+	statusBox.Size = UDim2.new(1, 0, 0, 66)
+	statusBox.Position = UDim2.fromOffset(0, 46)
+	statusBox.BackgroundColor3 = COLORS.Card
+	statusBox.TextWrapped = true
+	statusBox.TextXAlignment = Enum.TextXAlignment.Left
+	statusBox.TextYAlignment = Enum.TextYAlignment.Top
+	statusBox.ClearTextOnFocus = false
+	statusBox.TextEditable = false
+	statusBox.Parent = soundsPage
+	applyTextStyle(statusBox, "Opens StudioStealer - audio logger.\nIncludes a toggleable auto-scanner and scan tabs for Game, Workspace, Lighting, SoundService, and Players.", 11, Enum.Font.Code, COLORS.Text)
+
+	local openAudioLoggerBtn = makeActionButton(soundsPage, "Open Audio Logger", 0)
+	openAudioLoggerBtn.MouseButton1Click:Connect(function()
+		audioWin.Visible = true
+		statusBox.Text = "Opened " .. UI_NAME .. " - audio logger."
+	end)
+end
+
+--// SAFE ONE-TIME AUTO-RECORDER HOOKS & INITIAL DEFAULT TABS
+pcall(function()
+	game.DescendantAdded:Connect(function(desc)
+		if desc:IsA("Sound") and not isBaseRobloxSound(desc) then
+			recordMainOnce(desc, false)
+			desc.Played:Connect(function()
+				recordMainOnce(desc, false)
+			end)
+		end
+	end)
+end)
+
+audioTabBtns["Main"].MouseButton1Click:Fire()
+tabButtons["Main"].MouseButton1Click:Fire()
